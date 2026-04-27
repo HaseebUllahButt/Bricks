@@ -2,19 +2,21 @@
 
 import { useEffect, useState, use } from "react";
 import { useDb } from "@/components/DBProvider";
-import { ArrowLeft, TrendingDown, TrendingUp } from "lucide-react";
+import { ArrowLeft, TrendingDown, TrendingUp, XCircle } from "lucide-react";
 
 const TYPE_LABELS: Record<string, string> = {
   Peshgi_Given:  "Peshgi (Advance)",
   Kharchi_Given: "Kharchi (Allowance)",
   Earnings_Added:"Earnings (Production)",
   Settlement:    "Settlement",
+  Opening_Balance: "Opening Balance",
 };
 const TYPE_BADGES: Record<string, string> = {
   Peshgi_Given:  "badge-danger",
   Kharchi_Given: "badge-warning",
   Earnings_Added:"badge-success",
   Settlement:    "badge-info",
+  Opening_Balance: "badge-neutral",
 };
 
 export default function WorkerKhataPage({ params }: { params: Promise<{ id: string }> }) {
@@ -33,8 +35,21 @@ export default function WorkerKhataPage({ params }: { params: Promise<{ id: stri
     const loadData = async () => {
       const wDoc = await db.workers.findOne(workerId).exec();
       if (wDoc) setWorker(wDoc.toJSON());
-      const sub = db.transactions.find({ selector: { workerId }, sort: [{ date: "desc" }] })
-        .$.subscribe((docs: any[]) => { setTransactions(docs.map(d => d.toJSON())); setLoading(false); });
+      const sub = db.transactions.find({ selector: { workerId }, sort: [{ date: "asc" }] })
+        .$.subscribe((docs: any[]) => { 
+          // Calculate running balance incrementally
+          let running_balance = 0;
+          const mappedDocs = docs.map(d => {
+            const json = d.toJSON();
+            if (!json.voided) {
+              running_balance += json.amount;
+            }
+            return { ...json, running_balance };
+          });
+          // Reverse for display (newest first)
+          setTransactions(mappedDocs.reverse()); 
+          setLoading(false); 
+        });
       return () => sub.unsubscribe();
     };
     loadData();
@@ -52,13 +67,21 @@ export default function WorkerKhataPage({ params }: { params: Promise<{ id: stri
     setAmount(""); setNotes("");
   };
 
+  const handleVoid = async (t: any) => {
+    const reason = prompt("Enter reason for voiding this transaction:");
+    if (reason === null) return;
+    const doc = await db.transactions.findOne(t.id).exec();
+    if (doc) await doc.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: reason.trim() || "Voided" });
+  };
+
   if (loading) return <div className="page"><p className="text-muted">Loading ledger...</p></div>;
   if (!worker) return <div className="page"><p className="text-danger">Worker not found.</p></div>;
 
   // Net balance: positive = worker owes money (debt), negative = kiln owes worker (credit)
-  const balance = transactions.reduce((acc, t) => acc + t.amount, 0);
-  const totalDebt     = transactions.filter(t => t.amount > 0).reduce((a, t) => a + t.amount, 0);
-  const totalEarnings = transactions.filter(t => t.amount < 0).reduce((a, t) => a + Math.abs(t.amount), 0);
+  const validTxs = transactions.filter(t => !t.voided);
+  const balance = validTxs.reduce((acc, t) => acc + t.amount, 0);
+  const totalDebt     = validTxs.filter(t => t.amount > 0).reduce((a, t) => a + t.amount, 0);
+  const totalEarnings = validTxs.filter(t => t.amount < 0).reduce((a, t) => a + Math.abs(t.amount), 0);
 
   return (
     <div className="page">
@@ -132,20 +155,44 @@ export default function WorkerKhataPage({ params }: { params: Promise<{ id: stri
       <div className="table-container">
         <table>
           <thead>
-            <tr><th>Date</th><th>Type</th><th>Amount</th><th>Notes</th></tr>
+            <tr><th>Date</th><th>Type</th><th>Amount</th><th>Running Bal</th><th>Notes</th><th>Actions</th></tr>
           </thead>
           <tbody>
             {transactions.length === 0 ? (
-              <tr><td colSpan={4} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No transactions yet.</td></tr>
+              <tr><td colSpan={6} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No transactions yet.</td></tr>
             ) : (
               transactions.map(t => (
-                <tr key={t.id}>
-                  <td>{t.date}</td>
-                  <td><span className={`badge ${TYPE_BADGES[t.type] || "badge-neutral"}`}>{TYPE_LABELS[t.type] || t.type}</span></td>
-                  <td className="font-semibold" style={{ color: t.amount > 0 ? "var(--danger)" : "var(--success)" }}>
-                    {t.amount > 0 ? `+${t.amount.toLocaleString()}` : t.amount.toLocaleString()} PKR
+                <tr key={t.id} className={t.voided ? "voided-row" : ""}>
+                  <td>
+                    <span className={t.voided ? "voided-text" : ""}>{t.date}</span>
+                    {t.voided && <div className="text-[10px] text-danger font-bold uppercase mt-1">Voided</div>}
                   </td>
-                  <td className="text-muted">{t.notes || <span className="text-subtle">—</span>}</td>
+                  <td>
+                    <span className={`badge ${TYPE_BADGES[t.type] || "badge-neutral"} ${t.voided ? "voided-text" : ""}`}>
+                      {TYPE_LABELS[t.type] || t.type}
+                    </span>
+                  </td>
+                  <td className="font-semibold" style={!t.voided ? { color: t.amount > 0 ? "var(--danger)" : "var(--success)" } : {}}>
+                    <span className={t.voided ? "voided-text" : ""}>
+                      {t.amount > 0 ? `+${t.amount.toLocaleString()}` : t.amount.toLocaleString()} PKR
+                    </span>
+                  </td>
+                  <td>
+                    <span className={`font-semibold ${t.voided ? "text-muted" : (t.running_balance > 0 ? "text-danger" : "text-success")}`}>
+                      {Math.abs(t.running_balance).toLocaleString()} {t.running_balance > 0 ? " Dr" : t.running_balance < 0 ? " Cr" : ""}
+                    </span>
+                  </td>
+                  <td>
+                    <div className={`text-muted ${t.voided ? "voided-text" : ""}`}>{t.notes || <span className="text-subtle">—</span>}</div>
+                    {t.voidReason && <div className="text-xs text-danger mt-1">Reason: {t.voidReason}</div>}
+                  </td>
+                  <td style={{ textAlign: "right" }}>
+                    {!t.voided && t.type !== "Opening_Balance" && (
+                      <button className="btn btn-ghost btn-sm text-danger" onClick={() => handleVoid(t)} title="Void Transaction">
+                        <XCircle size={14} />
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))
             )}

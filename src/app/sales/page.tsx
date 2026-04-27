@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useDb } from "@/components/DBProvider";
-import { PlusCircle } from "lucide-react";
+import { PlusCircle, XCircle } from "lucide-react";
 
 export default function SalesPage() {
   const db = useDb();
@@ -36,7 +36,15 @@ export default function SalesPage() {
     setCustomerName(""); setVehicleNumber(""); setQuantity(""); setRate(""); setShowForm(false);
   };
 
-  const totalRevenue = sales.reduce((acc, s) => acc + (s.totalAmount || 0), 0);
+  const handleVoid = async (id: string) => {
+    const reason = prompt("Enter reason for voiding this gate pass:");
+    if (reason === null) return;
+    const doc = await db.sales.findOne(id).exec();
+    if (doc) await doc.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: reason.trim() || "Voided" });
+  };
+
+  // Exclude voided entries from total revenue
+  const totalRevenue = sales.filter(s => !s.voided).reduce((acc, s) => acc + (s.totalAmount || 0), 0);
 
   if (loading) return <div className="page"><p className="text-muted">Loading sales...</p></div>;
 
@@ -45,7 +53,7 @@ export default function SalesPage() {
       <div className="page-header flex justify-between items-center">
         <div>
           <h1 className="page-title">Sales — Khori Register</h1>
-          <p className="page-subtitle">{sales.length} gate passes · Total: <strong>{totalRevenue.toLocaleString()} PKR</strong></p>
+          <p className="page-subtitle">{sales.filter(s => !s.voided).length} gate passes · Total: <strong>{totalRevenue.toLocaleString()} PKR</strong></p>
         </div>
         <button className="btn btn-primary" onClick={() => setShowForm(s => !s)}>
           <PlusCircle size={16} />
@@ -108,23 +116,35 @@ export default function SalesPage() {
               <th>Qty</th>
               <th>Rate</th>
               <th>Total</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {sales.length === 0 ? (
-              <tr><td colSpan={6} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No sales recorded yet.</td></tr>
+              <tr><td colSpan={7} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No sales recorded yet.</td></tr>
             ) : (
               sales.map(s => (
-                <tr key={s.id}>
-                  <td>{s.date}</td>
+                <tr key={s.id} className={s.voided ? "voided-row" : ""}>
                   <td>
-                    <div className="font-semibold">{s.customerName}</div>
+                    <span className={s.voided ? "voided-text" : ""}>{s.date}</span>
+                    {s.voided && <div className="text-[10px] text-danger font-bold uppercase mt-1">Voided</div>}
+                  </td>
+                  <td>
+                    <div className={`font-semibold ${s.voided ? "voided-text" : ""}`}>{s.customerName}</div>
                     {s.vehicleNumber && <div className="text-xs text-muted">{s.vehicleNumber}</div>}
+                    {s.voidReason && <div className="text-xs text-danger mt-1">Reason: {s.voidReason}</div>}
                   </td>
                   <td><span className="badge badge-info">{s.grade}</span></td>
-                  <td>{s.quantity.toLocaleString()}</td>
-                  <td>{s.rate}</td>
-                  <td><strong>{s.totalAmount.toLocaleString()}</strong></td>
+                  <td><span className={s.voided ? "voided-text" : ""}>{s.quantity.toLocaleString()}</span></td>
+                  <td><span className={s.voided ? "voided-text" : ""}>{s.rate}</span></td>
+                  <td><strong className={s.voided ? "voided-text" : ""}>{s.totalAmount.toLocaleString()}</strong></td>
+                  <td style={{ textAlign: "right" }}>
+                    {!s.voided && (
+                      <button className="btn btn-ghost btn-sm text-danger" onClick={() => handleVoid(s.id)} title="Void Gate Pass">
+                        <XCircle size={14} />
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))
             )}

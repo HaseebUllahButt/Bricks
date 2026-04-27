@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useDb } from "@/components/DBProvider";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Trash2, Edit3, XCircle } from "lucide-react";
 
 const TABS = ["Pathair", "Bharai", "Nikasi", "Kharaba"] as const;
 type Tab = typeof TABS[number];
@@ -20,39 +20,41 @@ export default function ProductionPage() {
   const [chamberId, setChamberId] = useState("");
   const [qty, setQty] = useState<number | "">("");
   const [awwal, setAwwal] = useState<number | "">(""); const [doyum, setDoyum] = useState<number | "">("");
-  const [soyum, setSoyum] = useState<number | "">("");;  const [khenger, setKhenger] = useState<number | "">("");
+  const [soyum, setSoyum] = useState<number | "">(""); const [khenger, setKhenger] = useState<number | "">("");
   const [tota, setTota] = useState<number | "">(""); const [kharaba, setKharaba] = useState<number | "">("");
+  
+  const [correctingId, setCorrectingId] = useState<string | null>(null);
 
   useEffect(() => {
-    const s1 = db.workers.find({ selector: { active: true }, sort: [{ name: "asc" }] }).$.subscribe((d: any[]) => setWorkers(d.map(x => x.toJSON())));
+    const s1 = db.workers.find({ sort: [{ name: "asc" }] }).$.subscribe((d: any[]) => setWorkers(d.map(x => x.toJSON())));
     const s2 = db.production.find({ sort: [{ date: "desc" }], limit: 100 }).$.subscribe((d: any[]) => setLogs(d.map(x => x.toJSON())));
     return () => { s1.unsubscribe(); s2.unsubscribe(); };
   }, [db]);
 
   useEffect(() => {
     if (tab === "Nikasi" && chamberId) {
-      db.production.findOne({ selector: { chamberId, process: "Bharai" }, sort: [{ date: "desc" }] })
+      db.production.findOne({ selector: { chamberId, process: "Bharai", voided: false }, sort: [{ date: "desc" }] })
         .exec().then((d: any) => setBharaiBaseline(d ? d.quantityKacha : 0));
     } else setBharaiBaseline(0);
-  }, [db, tab, chamberId]);
+  }, [db, tab, chamberId, logs]); // Added logs to deps so it updates if baseline gets voided
 
-  const resetQtys = () => { setQty(""); setAwwal(""); setDoyum(""); setSoyum(""); setKhenger(""); setTota(""); setKharaba(""); };
+  const resetQtys = () => { 
+    setQty(""); setAwwal(""); setDoyum(""); setSoyum(""); setKhenger(""); setTota(""); setKharaba(""); setCorrectingId(null); 
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const entry: any = { id: crypto.randomUUID(), date, process: tab, timestamp: new Date().toISOString() };
+    const entryId = crypto.randomUUID();
+    const entry: any = { id: entryId, date, process: tab, timestamp: new Date().toISOString() };
 
+    let earning = 0;
     if (tab === "Pathair") {
       const q = Math.floor(Number(qty));
       entry.workerId = workerId; entry.quantityKacha = q;
       const worker = workers.find(w => w.id === workerId);
       if (worker?.moldingRate > 0) {
-        const earning = Math.floor((q / 1000) * worker.moldingRate);
+        earning = Math.floor((q / 1000) * worker.moldingRate);
         entry.earningsGenerated = earning;
-        await db.transactions.insert({
-          id: crypto.randomUUID(), workerId, date, type: "Earnings_Added",
-          amount: -earning, notes: `Pathair: ${q.toLocaleString()} bricks`, timestamp: new Date().toISOString(),
-        });
       }
     } else if (tab === "Bharai") {
       entry.chamberId = chamberId; entry.quantityKacha = Math.floor(Number(qty));
@@ -65,8 +67,71 @@ export default function ProductionPage() {
       entry.quantityKharaba = Math.floor(Number(kharaba));
     }
 
+    if (correctingId) {
+      entry.correctedBy = correctingId; 
+      const oldDoc = await db.production.findOne(correctingId).exec();
+      if (oldDoc) {
+        await oldDoc.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: `Corrected by new entry` });
+        // Also void corresponding earning if old was Pathair
+        if (oldDoc.process === "Pathair" && oldDoc.earningsGenerated > 0) {
+           const tx = await db.transactions.findOne({
+             selector: { workerId: oldDoc.workerId, date: oldDoc.date, amount: -oldDoc.earningsGenerated, type: "Earnings_Added", voided: false }
+           }).exec();
+           if (tx) await tx.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: "Correction cascade from production log" });
+        }
+      }
+    }
+
     await db.production.insert(entry);
+    
+    // Insert new earning if applicable
+    if (earning > 0) {
+      await db.transactions.insert({
+        id: crypto.randomUUID(), workerId, date, type: "Earnings_Added",
+        amount: -earning, notes: `Pathair: ${Math.floor(Number(qty)).toLocaleString()} bricks`, timestamp: new Date().toISOString(),
+      });
+    }
+
     resetQtys();
+  };
+
+  const handleVoid = async (log: any) => {
+    const reason = prompt("Enter reason for voiding this entry:");
+    if (reason === null) return;
+    
+    // 1. If Pathair, find and void the associated transaction
+    if (log.process === "Pathair" && log.earningsGenerated > 0) {
+      const tx = await db.transactions.findOne({
+        selector: {
+          workerId: log.workerId,
+          date: log.date,
+          amount: -log.earningsGenerated,
+          type: "Earnings_Added",
+          voided: false
+        }
+      }).exec();
+      if (tx) await tx.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: "Cascade voided from production" });
+    }
+
+    // 2. Void the log instead of removing
+    const doc = await db.production.findOne(log.id).exec();
+    if (doc) await doc.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: reason.trim() || "Voided" });
+  };
+
+  const handleCorrect = (log: any) => {
+    setTab(log.process);
+    setDate(log.date);
+    setWorkerId(log.workerId || "");
+    setChamberId(log.chamberId || "");
+    setQty(log.quantityKacha || "");
+    setAwwal(log.quantityAwwal || "");
+    setDoyum(log.quantityDoyum || "");
+    setSoyum(log.quantitySoyum || "");
+    setKhenger(log.quantityKhenger || "");
+    setTota(log.quantityTota || "");
+    setKharaba(log.quantityKharaba || "");
+    setCorrectingId(log.id);
+    window.scrollTo(0, 0);
   };
 
   const filteredLogs = logs.filter(l => l.process === tab);
@@ -85,14 +150,17 @@ export default function ProductionPage() {
       {/* Tabs */}
       <div className="tabs mb-6" style={{ maxWidth: "480px" }}>
         {TABS.map(t => (
-          <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>{t}</button>
+          <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => { setTab(t); resetQtys(); }}>{t}</button>
         ))}
       </div>
 
       {/* Entry Form */}
-      <div className="card mb-6">
-        <div className="card-header">
-          <span className="card-title">Log {tab}</span>
+      <div className="card mb-6" style={correctingId ? { border: '2px solid var(--warning)' } : {}}>
+        <div className="card-header flex justify-between items-center">
+          <span className="card-title">{correctingId ? `Correcting ${tab} Entry` : `Log ${tab}`}</span>
+          {correctingId && (
+            <button className="btn btn-sm btn-ghost" onClick={resetQtys}><XCircle size={16} /> Cancel Correction</button>
+          )}
         </div>
         <form onSubmit={handleSave}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
@@ -157,7 +225,9 @@ export default function ProductionPage() {
             </>
           )}
 
-          <button type="submit" className="btn btn-primary">Save {tab} Log</button>
+          <button type="submit" className={`btn ${correctingId ? "btn-warning" : "btn-primary"}`}>
+            {correctingId ? "Save Correction" : `Save ${tab} Log`}
+          </button>
         </form>
       </div>
 
@@ -169,28 +239,49 @@ export default function ProductionPage() {
               <th>Date</th>
               <th>Details</th>
               <th>Quantities</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {filteredLogs.length === 0 ? (
-              <tr><td colSpan={3} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No {tab} logs yet.</td></tr>
+              <tr><td colSpan={4} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No {tab} logs yet.</td></tr>
             ) : (
               filteredLogs.map(log => (
-                <tr key={log.id}>
-                  <td>{log.date}</td>
+                <tr key={log.id} className={log.voided ? "voided-row" : ""}>
                   <td>
-                    {log.process === "Pathair" && <span className="font-semibold">{workers.find(w => w.id === log.workerId)?.name || "N/A"}</span>}
-                    {(log.process === "Bharai" || log.process === "Nikasi") && <span>Chamber <strong>#{log.chamberId}</strong></span>}
-                    {log.process === "Kharaba" && <span className="text-danger">Rain Loss</span>}
+                    <span className={log.voided ? "voided-text" : ""}>{log.date}</span>
+                    {log.voided && <div className="text-[10px] text-danger font-bold uppercase mt-1">Voided</div>}
+                  </td>
+                  <td>
+                    <div className={log.voided ? "voided-text" : ""}>
+                      {log.process === "Pathair" && <span className="font-semibold">{workers.find(w => w.id === log.workerId)?.name || "N/A"}</span>}
+                      {(log.process === "Bharai" || log.process === "Nikasi") && <span>Chamber <strong>#{log.chamberId}</strong></span>}
+                      {log.process === "Kharaba" && <span className="text-danger">Rain Loss</span>}
+                    </div>
+                    {log.voidReason && <div className="text-xs text-muted mt-1">Reason: {log.voidReason}</div>}
                   </td>
                   <td className="text-sm">
-                    {log.process === "Pathair" && `${log.quantityKacha?.toLocaleString()} Kacha${log.earningsGenerated > 0 ? ` · Earning: ${log.earningsGenerated?.toLocaleString()} PKR` : ""}`}
-                    {log.process === "Bharai" && `${log.quantityKacha?.toLocaleString()} Kacha loaded`}
-                    {log.process === "Kharaba" && `${log.quantityKharaba?.toLocaleString()} lost`}
-                    {log.process === "Nikasi" && (
-                      <span>
-                        A:{log.quantityAwwal} D:{log.quantityDoyum} S:{log.quantitySoyum} K:{log.quantityKhenger} T:{log.quantityTota}
-                      </span>
+                    <div className={log.voided ? "voided-text" : ""}>
+                      {log.process === "Pathair" && `${log.quantityKacha?.toLocaleString()} Kacha${log.earningsGenerated > 0 ? ` · Earning: ${log.earningsGenerated?.toLocaleString()} PKR` : ""}`}
+                      {log.process === "Bharai" && `${log.quantityKacha?.toLocaleString()} Kacha loaded`}
+                      {log.process === "Kharaba" && `${log.quantityKharaba?.toLocaleString()} lost`}
+                      {log.process === "Nikasi" && (
+                        <span>
+                          A:{log.quantityAwwal} D:{log.quantityDoyum} S:{log.quantitySoyum} K:{log.quantityKhenger} T:{log.quantityTota}
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                  <td>
+                    {!log.voided && (
+                      <div className="flex items-center gap-2">
+                        <button className="btn btn-ghost btn-sm text-warning" onClick={() => handleCorrect(log)} title="Correct Entry">
+                          <Edit3 size={14} />
+                        </button>
+                        <button className="btn btn-ghost btn-sm text-danger" onClick={() => handleVoid(log)} title="Void Entry">
+                          <XCircle size={14} />
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>

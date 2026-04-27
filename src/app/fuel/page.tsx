@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useDb } from "@/components/DBProvider";
+import { XCircle } from "lucide-react";
 
 const FUEL_UNITS: Record<string, string> = { Coal: "Tons", Diesel: "Liters", Petrol: "Liters" };
 
@@ -32,9 +33,11 @@ export default function FuelPage() {
       setLogs(entries);
       const s: any = { Coal: { purchased: 0, consumed: 0, cost: 0 }, Diesel: { purchased: 0, consumed: 0, cost: 0 }, Petrol: { purchased: 0, consumed: 0, cost: 0 } };
       entries.forEach((e: any) => {
-        const ft = e.fuelType;
-        if (e.entryType === "Purchase") { s[ft].purchased += e.quantity; s[ft].cost += e.totalCost || 0; }
-        else s[ft].consumed += e.quantity;
+        if (!e.voided) {
+          const ft = e.fuelType;
+          if (e.entryType === "Purchase" || e.entryType === "Opening_Balance") { s[ft].purchased += e.quantity; s[ft].cost += e.totalCost || 0; }
+          else s[ft].consumed += e.quantity;
+        }
       });
       setSummary(s); setLoading(false);
     });
@@ -52,6 +55,13 @@ export default function FuelPage() {
       usedFor, notes, timestamp: new Date().toISOString(),
     });
     setQuantity(""); setCostPerUnit(""); setUsedFor(""); setNotes(""); setShowForm(false);
+  };
+
+  const handleVoid = async (id: string) => {
+    const reason = prompt("Enter reason for voiding this fuel entry:");
+    if (reason === null) return;
+    const doc = await db.fuel.findOne(id).exec();
+    if (doc) await doc.patch({ voided: true, voidedAt: new Date().toISOString(), voidReason: reason.trim() || "Voided" });
   };
 
   const filteredLogs = logs.filter(l => l.fuelType === activeTab);
@@ -163,23 +173,40 @@ export default function FuelPage() {
       <div className="table-container">
         <table>
           <thead>
-            <tr><th>Date</th><th>Type</th><th>Quantity</th><th>Cost</th><th>Details</th></tr>
+            <tr><th>Date</th><th>Type</th><th>Quantity</th><th>Cost</th><th>Details</th><th>Actions</th></tr>
           </thead>
           <tbody>
             {filteredLogs.length === 0 ? (
-              <tr><td colSpan={5} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No {activeTab} records yet.</td></tr>
+              <tr><td colSpan={6} style={{ textAlign: "center", padding: "2rem", color: "var(--fg-muted)" }}>No {activeTab} records yet.</td></tr>
             ) : (
               filteredLogs.map(log => (
-                <tr key={log.id}>
-                  <td>{log.date}</td>
+                <tr key={log.id} className={log.voided ? "voided-row" : ""}>
                   <td>
-                    <span className={`badge ${log.entryType === "Purchase" ? "badge-success" : "badge-neutral"}`}>
+                    <span className={log.voided ? "voided-text" : ""}>{log.date}</span>
+                    {log.voided && <div className="text-[10px] text-danger font-bold uppercase mt-1">Voided</div>}
+                  </td>
+                  <td>
+                    <span className={`badge ${log.entryType === "Purchase" ? "badge-success" : "badge-neutral"} ${log.voided ? "voided-text" : ""}`}>
                       {log.entryType}
                     </span>
                   </td>
-                  <td className="font-semibold">{log.quantity} {log.unit}</td>
-                  <td>{log.totalCost > 0 ? `${log.totalCost.toLocaleString()} PKR` : <span className="text-subtle">—</span>}</td>
-                  <td className="text-muted">{log.usedFor || log.notes || <span className="text-subtle">—</span>}</td>
+                  <td>
+                    <span className={`font-semibold ${log.voided ? "voided-text" : ""}`}>
+                      {log.quantity} {log.unit}
+                    </span>
+                  </td>
+                  <td><span className={log.voided ? "voided-text" : ""}>{log.totalCost > 0 ? `${log.totalCost.toLocaleString()} PKR` : <span className="text-subtle">—</span>}</span></td>
+                  <td>
+                    <div className={`text-muted ${log.voided ? "voided-text" : ""}`}>{log.usedFor || log.notes || <span className="text-subtle">—</span>}</div>
+                    {log.voidReason && <div className="text-xs text-danger mt-1">Reason: {log.voidReason}</div>}
+                  </td>
+                  <td style={{ textAlign: "right" }}>
+                    {!log.voided && (
+                      <button className="btn btn-ghost btn-sm text-danger" onClick={() => handleVoid(log.id)} title="Void Fuel Entry">
+                        <XCircle size={14} />
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))
             )}

@@ -7,6 +7,7 @@ import { UserPlus, CheckCircle, XCircle } from "lucide-react";
 interface WorkerDoc {
   id: string; name: string; role: string;
   toli: string; active: boolean; dailyWage: number; moldingRate: number;
+  leftAt?: string; leftReason?: string;
 }
 
 export default function WorkersPage() {
@@ -22,8 +23,14 @@ export default function WorkersPage() {
   const [moldingRate, setMoldingRate] = useState<number | "">("");
 
   useEffect(() => {
-    const sub = db.workers.find({ sort: [{ name: "asc" }] }).$.subscribe((docs: any[]) => {
-      setWorkers(docs.map(d => d.toJSON()));
+    const sub = db.workers.find().$.subscribe((docs: any[]) => {
+      // Sort: active first, then by name
+      const sorted = docs.map(d => d.toJSON() as WorkerDoc).sort((a, b) => {
+        if (a.active && !b.active) return -1;
+        if (!a.active && b.active) return 1;
+        return a.name.localeCompare(b.name);
+      });
+      setWorkers(sorted);
       setLoading(false);
     });
     return () => sub.unsubscribe();
@@ -43,9 +50,28 @@ export default function WorkersPage() {
     setName(""); setToli(""); setDailyWage(""); setMoldingRate(""); setShowForm(false);
   };
 
-  const toggleStatus = async (id: string, current: boolean) => {
+  const markAsLeft = async (id: string) => {
+    const reason = prompt("Optional: Why is the worker leaving? (e.g. End of season, left without notice)");
+    if (reason === null) return; // cancelled
     const doc = await db.workers.findOne(id).exec();
-    if (doc) await doc.patch({ active: !current });
+    if (doc) {
+      await doc.patch({
+        active: false,
+        leftAt: new Date().toISOString().split("T")[0],
+        leftReason: reason.trim()
+      });
+    }
+  };
+
+  const reactivateWorker = async (id: string) => {
+    const doc = await db.workers.findOne(id).exec();
+    if (doc) {
+      await doc.patch({
+        active: true,
+        leftAt: undefined, // remove left details if they come back
+        leftReason: undefined
+      });
+    }
   };
 
   if (loading) return <div className="page"><p className="text-muted">Loading workers...</p></div>;
@@ -58,7 +84,7 @@ export default function WorkersPage() {
       <div className="page-header flex justify-between items-center">
         <div>
           <h1 className="page-title">Workers</h1>
-          <p className="page-subtitle">{active.length} active · {inactive.length} inactive this season</p>
+          <p className="page-subtitle">{active.length} active · {inactive.length} departed</p>
         </div>
         <button className="btn btn-primary" onClick={() => setShowForm(s => !s)}>
           <UserPlus size={16} />
@@ -96,11 +122,13 @@ export default function WorkersPage() {
                 <label className="label">Daily Wage (PKR)</label>
                 <input className="input" type="number" value={dailyWage} onChange={e => setDailyWage(e.target.value === "" ? "" : Number(e.target.value))} placeholder="0" />
               </div>
-              <div className="form-group">
-                <label className="label">Molding Rate (PKR / Hazaar)</label>
-                <input className="input" type="number" value={moldingRate} onChange={e => setMoldingRate(e.target.value === "" ? "" : Number(e.target.value))} placeholder="0" />
-                <span className="hint">Auto-earnings on Pathair entry</span>
-              </div>
+              {role === "Pathera" && (
+                <div className="form-group">
+                  <label className="label">Molding Rate (PKR / Hazaar)</label>
+                  <input className="input" type="number" value={moldingRate} onChange={e => setMoldingRate(e.target.value === "" ? "" : Number(e.target.value))} placeholder="0" />
+                  <span className="hint">Auto-earnings on Pathair entry</span>
+                </div>
+              )}
             </div>
             <button type="submit" className="btn btn-primary">Save Worker</button>
           </form>
@@ -123,21 +151,30 @@ export default function WorkersPage() {
               <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--fg-muted)", padding: "2rem" }}>No workers yet. Add one above.</td></tr>
             ) : (
               workers.map(w => (
-                <tr key={w.id}>
-                  <td><span className="font-semibold">{w.name}</span></td>
+                <tr key={w.id} style={{ opacity: w.active ? 1 : 0.6, background: w.active ? undefined : "var(--surface-2)" }}>
+                  <td>
+                    <span className="font-semibold" style={{ textDecoration: w.active ? "none" : "line-through" }}>{w.name}</span>
+                  </td>
                   <td><span className="badge badge-neutral">{w.role}</span></td>
                   <td>{w.toli || <span className="text-subtle">—</span>}</td>
                   <td>
-                    {w.active
-                      ? <span className="badge badge-success"><CheckCircle size={12} /> Active</span>
-                      : <span className="badge badge-neutral"><XCircle size={12} /> Inactive</span>}
+                    {w.active ? (
+                      <span className="badge badge-success"><CheckCircle size={12} /> Active</span>
+                    ) : (
+                      <div className="flex flex-col gap-1 items-start">
+                        <span className="badge badge-neutral"><XCircle size={12} /> Left {w.leftAt && `on ${w.leftAt}`}</span>
+                        {w.leftReason && <span className="text-[10px] text-muted max-w-[120px] truncate" title={w.leftReason}>“{w.leftReason}”</span>}
+                      </div>
+                    )}
                   </td>
                   <td>
-                    <div className="flex gap-2">
+                    <div className="flex items-center gap-2">
                       <a href={`/workers/${w.id}/khata`} className="btn btn-sm btn-secondary">Khata</a>
-                      <button className="btn btn-sm btn-ghost" onClick={() => toggleStatus(w.id, w.active)}>
-                        {w.active ? "Deactivate" : "Activate"}
-                      </button>
+                      {w.active ? (
+                        <button className="btn btn-sm btn-ghost text-danger" onClick={() => markAsLeft(w.id)}>Mark as Left</button>
+                      ) : (
+                        <button className="btn btn-sm btn-ghost" onClick={() => reactivateWorker(w.id)}>Reactivate</button>
+                      )}
                     </div>
                   </td>
                 </tr>

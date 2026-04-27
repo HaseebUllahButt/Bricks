@@ -1,18 +1,25 @@
 import type { NextConfig } from "next";
 
-const nextConfig: NextConfig = {};
+const nextConfig: NextConfig = {
+  // Empty turbopack config can help silence some warnings in dev
+  turbopack: {},
+};
 
-// Only apply Serwist (PWA/Service Worker) during production builds.
-// In dev, we skip it entirely so Turbopack can run without webpack plugin conflicts,
-// which cuts dev-mode RAM usage significantly.
-if (process.env.NODE_ENV === "production") {
-  // Dynamic require so the import doesn't affect the dev bundle at all
-  const withSerwistInit = require("@serwist/next").default;
-  const withSerwist = withSerwistInit({
-    swSrc: "src/app/sw.ts",
-    swDest: "public/sw.js",
-  });
-  module.exports = withSerwist(nextConfig);
-} else {
-  module.exports = nextConfig;
-}
+/**
+ * Configure Serwist (PWA) only for production builds.
+ * Serwist requires Webpack plugins which are not supported by Turbopack.
+ * By keeping it in this conditional block, development remains fast by using Turbopack.
+ */
+const config = async () => {
+  if (process.env.NODE_ENV === "production") {
+    const withSerwistInit = (await import("@serwist/next")).default;
+    const withSerwist = withSerwistInit({
+      swSrc: "src/app/sw.ts",
+      swDest: "public/sw.js",
+    });
+    return withSerwist(nextConfig);
+  }
+  return nextConfig;
+};
+
+export default config();

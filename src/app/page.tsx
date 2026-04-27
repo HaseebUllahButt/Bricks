@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useDb } from "@/components/DBProvider";
+import { CloudRain, AlertTriangle, Navigation } from "lucide-react";
+import Link from "next/link";
 
 export default function Home() {
   const db = useDb();
@@ -11,6 +13,8 @@ export default function Home() {
     coalBalance: 0, dieselBalance: 0, petrolBalance: 0, fuelCost: 0,
     totalRevenue: 0,
   });
+  const [weatherAlert, setWeatherAlert] = useState<{ prob: number; time: string } | null>(null);
+  const [locationName, setLocationName] = useState<string | null>(null);
 
   useEffect(() => {
     const subs: any[] = [];
@@ -26,6 +30,7 @@ export default function Home() {
       db.sales.find().$.subscribe((salesDocs: any[]) => {
         let kacha = 0, awwal = 0, doyum = 0, soyum = 0, khenger = 0, tota = 0;
         prodDocs.forEach((d: any) => {
+          if (d.voided) return;
           if (d.process === "Pathair") kacha += d.quantityKacha;
           if (d.process === "Bharai")  kacha -= d.quantityKacha;
           if (d.process === "Kharaba") kacha -= d.quantityKharaba;
@@ -36,6 +41,7 @@ export default function Home() {
           }
         });
         salesDocs.forEach((s: any) => {
+          if (s.voided) return;
           if (s.grade === "Awwal")   awwal   -= s.quantity;
           if (s.grade === "Doyum")   doyum   -= s.quantity;
           if (s.grade === "Soyum")   soyum   -= s.quantity;
@@ -46,15 +52,16 @@ export default function Home() {
     }));
 
     subs.push(db.sales.find().$.subscribe((d: any[]) => {
-      const totalRevenue = d.reduce((acc: number, s: any) => acc + (s.totalAmount || 0), 0);
+      const totalRevenue = d.filter(s => !s.voided).reduce((acc: number, s: any) => acc + (s.totalAmount || 0), 0);
       setStats(p => ({ ...p, totalRevenue }));
     }));
 
     subs.push(db.fuel.find().$.subscribe((docs: any[]) => {
       let coal = 0, diesel = 0, petrol = 0, fuelCost = 0;
       docs.forEach((d: any) => {
+        if (d.voided) return;
         const q = d.quantity;
-        if (d.entryType === "Purchase") {
+        if (d.entryType === "Purchase" || d.entryType === "Opening_Balance") {
           if (d.fuelType === "Coal")   { coal   += q; fuelCost += d.totalCost || 0; }
           if (d.fuelType === "Diesel") { diesel += q; fuelCost += d.totalCost || 0; }
           if (d.fuelType === "Petrol") { petrol += q; fuelCost += d.totalCost || 0; }
@@ -66,6 +73,30 @@ export default function Home() {
       });
       setStats(p => ({ ...p, coalBalance: coal, dieselBalance: diesel, petrolBalance: petrol, fuelCost }));
     }));
+
+    subs.push(
+      db.settings.findOne("weather_location").$.subscribe(async (doc) => {
+        if (doc) {
+          setLocationName(doc.value.name);
+          try {
+            const resp = await fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${doc.value.lat}&longitude=${doc.value.lng}&hourly=precipitation_probability&timezone=auto`
+            );
+            const data = await resp.json();
+            const next6h = data.hourly.precipitation_probability.slice(0, 6);
+            const maxProb = Math.max(...next6h);
+            const maxIdx = next6h.indexOf(maxProb);
+            if (maxProb > 30) {
+              setWeatherAlert({ prob: maxProb, time: `${maxIdx}h` });
+            } else {
+              setWeatherAlert(null);
+            }
+          } catch (e) {
+            console.error("Dashboard weather fetch failed", e);
+          }
+        }
+      })
+    );
 
     return () => subs.forEach(s => s.unsubscribe?.());
   }, [db]);
@@ -85,10 +116,26 @@ export default function Home() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1 className="page-title">Dashboard</h1>
-        <p className="page-subtitle">Live snapshot of kiln operations.</p>
+      <div className="page-header flex justify-between items-start flex-wrap gap-4">
+        <div>
+          <h1 className="page-title">Dashboard</h1>
+          <p className="page-subtitle">Live snapshot of kiln operations.</p>
+        </div>
       </div>
+      {weatherAlert && (
+        <Link href="/weather" className="alert alert-warning mb-6 flex items-center justify-between hover:opacity-90 transition-opacity">
+          <div className="flex items-center gap-3">
+            <div style={{ background: "var(--warning)", color: "white", padding: "8px", borderRadius: "8px" }}>
+              <CloudRain size={20} />
+            </div>
+            <div>
+              <div className="font-bold">High rain risk soon! ({weatherAlert.prob}%)</div>
+              <div className="text-xs">Incoming rain detected in the next {weatherAlert.time}. Tap to see details.</div>
+            </div>
+          </div>
+          <AlertTriangle size={20} />
+        </Link>
+      )}
 
       <div className="section-heading">Labor</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem" }}>

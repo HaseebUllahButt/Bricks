@@ -555,3 +555,5 @@ tbody tr:hover td { background: var(--surface-2); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--fg-subtle); }
+.voided-row { opacity: 0.5; background-color: var(--surface-2); } .voided-text { text-decoration: line-through; }
+@media print { .sidebar { display: none !important; } .page { margin: 0 !important; max-width: 100% !important; border: none !important; padding: 0 !important; } .btn, .tabs, .form-group { display: none !important; } .table-container { overflow: visible !important; border: none !important; box-shadow: none !important; } }

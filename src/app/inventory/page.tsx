@@ -13,6 +13,7 @@ export default function InventoryPage() {
       const salesSub = db.sales.find().$.subscribe((salesDocs: any[]) => {
         let kacha = 0, awwal = 0, doyum = 0, soyum = 0, khenger = 0, tota = 0, kharaba = 0;
         prodDocs.forEach((d: any) => {
+          if (d.voided) return;
           if (d.process === "Pathair") kacha += d.quantityKacha;
           if (d.process === "Bharai")  kacha -= d.quantityKacha;
           if (d.process === "Kharaba") { kacha -= d.quantityKharaba; kharaba += d.quantityKharaba; }
@@ -20,8 +21,13 @@ export default function InventoryPage() {
             awwal += d.quantityAwwal; doyum += d.quantityDoyum;
             soyum += d.quantitySoyum; khenger += d.quantityKhenger; tota += d.quantityTota;
           }
+          if (d.process === "Opening_Balance") {
+            kacha += d.quantityKacha; awwal += d.quantityAwwal; doyum += d.quantityDoyum;
+            soyum += d.quantitySoyum; khenger += d.quantityKhenger; tota += d.quantityTota;
+          }
         });
         salesDocs.forEach((s: any) => {
+          if (s.voided) return;
           if (s.grade === "Awwal")   awwal   -= s.quantity;
           if (s.grade === "Doyum")   doyum   -= s.quantity;
           if (s.grade === "Soyum")   soyum   -= s.quantity;
