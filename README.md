@@ -1,36 +1,27 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Munshi
 
-## Getting Started
+Munshi keeps daily records for a brick kiln. Track attendance, wages, fuel and sales alongside the number of bricks at each stage of production.
 
-First, run the development server:
+## Run locally
+
+Use Node.js 22 and npm.
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [localhost:3000](http://localhost:3000). Munshi stores records in the current browser through RxDB and IndexedDB. Clearing site data can erase your records.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Try a wage calculation
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Open [Workers](http://localhost:3000/workers) and add a test worker. Select **Pathera (Molding)**.
+2. Set the molding rate to **PKR 800** per thousand bricks.
+3. Open [Production](http://localhost:3000/production). Select **Pathair**, choose the worker and record **1,500** bricks.
+4. Check the worker’s **Khata** (account ledger) for **PKR 1,200** in earnings. Check the dashboard for the new stock.
 
-## Learn More
+## Follow the stock
 
-To learn more about Next.js, take a look at the following resources:
+**Pathair** adds newly molded bricks. **Bharai** records bricks loaded into a chamber. **Nikasi** records the fired output by grade. **Kharaba** tracks losses.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See the [production form](src/app/production/page.tsx), [dashboard totals](src/app/page.tsx) and [database schemas](src/lib/schemas.ts).
